@@ -226,7 +226,7 @@ class VoiceAssistantController(
     }
 
     private fun onCommandUtterance(text: String) {
-        speechSynthesizer.speak("Processing command")
+        speechSynthesizer.speak("okay")
         session = Session.COMMAND
 
         // If we are waiting for "in messenger" after a "call <name>", this utterance may be the suffix.
