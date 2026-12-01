@@ -3,6 +3,7 @@ package com.prettyj.driveroid
 import android.Manifest
 import android.content.res.ColorStateList
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.ColorRes
@@ -20,6 +21,7 @@ import com.prettyj.driveroid.assistant.AssistantError
 import com.prettyj.driveroid.assistant.AssistantSnapshot
 import com.prettyj.driveroid.assistant.AssistantState
 import com.prettyj.driveroid.assistant.AssistantStateRepository
+import com.prettyj.driveroid.assistant.FloatingOverlayManager
 import com.prettyj.driveroid.assistant.VoiceAssistantService
 import com.prettyj.driveroid.databinding.ActivityMainBinding
 import com.prettyj.driveroid.permissions.AssistantPermissions
@@ -49,6 +51,19 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants -> onPermissionsResult(grants) }
 
+    /** Result of the overlay permission request. */
+    private val overlayPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (VoiceAssistantService.instance?.overlayManager?.hasOverlayPermission() == true) {
+            DriveroidLog.i(TAG, "Overlay permission granted")
+            binding.overlayPermissionNotice.isVisible = false
+        } else {
+            DriveroidLog.w(TAG, "Overlay permission not granted")
+            showOverlayPermissionNotice()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -58,6 +73,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.buttonStartStop.setOnClickListener { onPrimaryActionClicked() }
         observeAssistantState()
+        checkOverlayPermission()
         DriveroidLog.i(
             TAG,
             "Home screen created; assistant is ${AssistantStateRepository.current.state}",
@@ -67,6 +83,43 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         handleActivityDestruction()
+    }
+
+    /**
+     * Called when the user is about to leave the Activity (e.g., pressing Home or navigation).
+     * If the assistant is listening, show the floating overlay so the user can still control it.
+     */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (AssistantStateRepository.current.isSessionActive) {
+            DriveroidLog.i(TAG, "User leaving via Home; ensuring overlay is visible")
+            VoiceAssistantService.ensureOverlay(this)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // When the user returns to Driveroid, remove the floating overlay.
+        DriveroidLog.i(TAG, "Activity resumed; removing floating overlay")
+        VoiceAssistantService.removeOverlay(this)
+    }
+
+    /** Checks overlay permission and shows a notice if it is missing. */
+    private fun checkOverlayPermission() {
+        if (Settings.canDrawOverlays(this)) {
+            binding.overlayPermissionNotice.isVisible = false
+        } else {
+            showOverlayPermissionNotice()
+        }
+    }
+
+    /** Shows a notice explaining that overlay permission is required for the floating assistant. */
+    private fun showOverlayPermissionNotice() {
+        binding.overlayPermissionNotice.isVisible = true
+        binding.overlayPermissionOpenSettings.setOnClickListener {
+            val intent = FloatingOverlayManager.requestOverlayPermissionIntent(this)
+            overlayPermissionLauncher.launch(intent)
+        }
     }
 
     /**

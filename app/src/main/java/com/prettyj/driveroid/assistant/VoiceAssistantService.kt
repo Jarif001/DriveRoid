@@ -31,6 +31,7 @@ class VoiceAssistantService : Service() {
 
     private lateinit var controller: VoiceAssistantController
     private lateinit var notifier: AssistantNotifier
+    internal lateinit var overlayManager: FloatingOverlayManager
     private var isForeground = false
     private lateinit var wakeLock: PowerManager.WakeLock
 
@@ -41,6 +42,8 @@ class VoiceAssistantService : Service() {
         // assistant is actually started. The callback lets a fatal mid-session failure (for example
         // a revoked microphone permission) tear this service down completely.
         controller = VoiceAssistantController(this, onFatalError = ::handleFatalError)
+        // Overlay manager owns the floating overlay lifecycle tied to the foreground service.
+        overlayManager = FloatingOverlayManager(this)
         // Wake lock keeps the CPU awake during recognition so the assistant keeps working when
         // the app is minimized or the screen is off.
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager).run {
@@ -49,6 +52,7 @@ class VoiceAssistantService : Service() {
             }
         }
         DriveroidLog.i(TAG, "Service created on ${Build.MODEL} (API ${Build.VERSION.SDK_INT})")
+        instance = this
     }
 
     /**
@@ -103,6 +107,7 @@ class VoiceAssistantService : Service() {
 
     override fun onDestroy() {
         DriveroidLog.i(TAG, "Service destroying")
+        instance = null
         // Defensive cleanup: every normal path already released the pipeline, but a system-initiated
         // stop must not leave a recognition resource behind either (stop() is idempotent).
         controller.stop()
@@ -157,6 +162,13 @@ class VoiceAssistantService : Service() {
             )
             isForeground = true
             DriveroidLog.i(TAG, "Foreground service active (type=microphone)")
+            // Show floating overlay if overlay permission is granted.
+            if (overlayManager.hasOverlayPermission()) {
+                overlayManager.show(stopCallback = { stopAssistant() })
+                DriveroidLog.i(TAG, "Floating overlay shown")
+            } else {
+                DriveroidLog.w(TAG, "Overlay permission not granted; overlay not shown")
+            }
             true
         } catch (e: Exception) {
             // ForegroundServiceStartNotAllowedException (background start restriction),
@@ -196,6 +208,9 @@ class VoiceAssistantService : Service() {
             DriveroidLog.d(TAG, "Wake lock released")
         }
         notifier.cancel()
+        // Remove floating overlay when leaving foreground.
+        overlayManager.remove()
+        DriveroidLog.i(TAG, "Floating overlay removed on leave foreground")
     }
 
     private fun refreshNotification(state: AssistantState) {
@@ -208,6 +223,9 @@ class VoiceAssistantService : Service() {
 
     companion object {
         private const val TAG = "VoiceAssistantService"
+
+        /** Reference to the running service instance, set in onCreate() and cleared in onDestroy(). */
+        @JvmStatic var instance: VoiceAssistantService? = null
 
         /** Asked the service to prepare the pipeline and go to the foreground. */
         const val ACTION_START = "com.prettyj.driveroid.action.START_ASSISTANT"
@@ -257,6 +275,40 @@ class VoiceAssistantService : Service() {
                 }
             }
             context.stopService(Intent(context, VoiceAssistantService::class.java))
+        }
+
+        /** Ensures the floating overlay is visible if the assistant is listening and overlay
+         *  permission is granted. Called from MainActivity when the user leaves via Home. */
+        @JvmStatic
+        fun ensureOverlay(context: Context) {
+            val service = instance
+            if (service == null) {
+                DriveroidLog.w(TAG, "Cannot ensure overlay: service instance not available")
+                return
+            }
+            if (!AssistantStateRepository.current.isSessionActive) {
+                DriveroidLog.d(TAG, "Overlay not shown: assistant is not listening")
+                return
+            }
+            if (service.overlayManager.hasOverlayPermission()) {
+                service.overlayManager.show(stopCallback = { service.stopAssistant() })
+                DriveroidLog.i(TAG, "Overlay ensured via ensureOverlay()")
+            } else {
+                DriveroidLog.w(TAG, "Overlay permission not granted; overlay not shown")
+            }
+        }
+
+        /** Removes the floating overlay. Called from MainActivity when the user returns to
+         *  Driveroid, or when listening stops. */
+        @JvmStatic
+        fun removeOverlay(context: Context) {
+            val service = instance
+            if (service == null) {
+                DriveroidLog.d(TAG, "Cannot remove overlay: service instance not available")
+                return
+            }
+            service.overlayManager.remove()
+            DriveroidLog.i(TAG, "Overlay removed via removeOverlay()")
         }
     }
 }

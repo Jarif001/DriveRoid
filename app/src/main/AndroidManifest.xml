@@ -13,6 +13,9 @@
          minimized or the screen is off. This is a normal (install-time) permission. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- SYSTEM_ALERT_WINDOW: needed to draw the floating overlay above other apps. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <!-- Foreground service (required since Android 9) and the microphone service type
          (required since Android 14 for android:foregroundServiceType="microphone").
          Both are install-time permissions, so they are never requested at runtime. -->
